@@ -47,10 +47,11 @@ export async function askReem(body, { fetchImpl = fetch, key = resolveKey(), sle
     } finally {
       clearTimeout(t);
     }
-    const pacing = !(j && j.error && j.error.code) || ['rate_limited', 'lane_busy'].includes(j.error.code);
+    // ONLY an explicit rate_limited / lane_busy 429 (refused before any run) waits; anything else surfaces at once.
+    const pacing = !!(j && j.error && ['rate_limited', 'lane_busy'].includes(j.error.code));
     if (res.status === 429 && pacing && waited < RATE_LIMIT_WAIT_MS) {
       const after = Number(res.headers.get('retry-after'));
-      const wait = Number.isFinite(after) && after > 0 ? Math.min(after * 1000, 60_000) : 5_000;
+      const wait = Math.min(Number.isFinite(after) && after > 0 ? Math.min(after * 1000, 60_000) : 5_000, RATE_LIMIT_WAIT_MS - waited);
       waited += wait;
       await sleep(wait);
       continue;

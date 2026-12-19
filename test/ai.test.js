@@ -40,6 +40,15 @@ test('builtin_tools [] (schema-only pricing), the key pinned to the environment,
   let m = 0;
   await assert.rejects(askReem({ input: 'x' }, { fetchImpl: async () => { m++; return new Response(JSON.stringify({ error: { code: 'spend_limit_reached', message: 'limit' } }), { status: 429 }); }, key: KEY, sleep: async () => {} }), /limit/);
   assert.equal(m, 1, 'a spent limit is not waited on');
+  for (const body of ['{}', 'not json', JSON.stringify({ error: { message: 'no code' } })]) {
+    let z = 0;
+    await assert.rejects(askReem({ input: 'x' }, { fetchImpl: async () => { z++; return new Response(body, { status: 429 }); }, key: KEY, sleep: async () => {} }));
+    assert.equal(z, 1, `only an explicit pacing 429 waits: ${body}`);
+  }
+  const capped = [];
+  await assert.rejects(askReem({ input: 'x' }, { fetchImpl: async () => new Response(JSON.stringify({ error: { code: 'lane_busy', message: 'b' } }), { status: 429, headers: { 'retry-after': '45' } }), key: KEY, sleep: async (ms) => { capped.push(ms); } }));
+  assert.equal(capped.reduce((a, b) => a + b, 0), 300000);
+  assert.equal(capped.at(-1), 30000);
   let k = 0;
   await assert.rejects(askReem({ input: 'x' }, { fetchImpl: async () => { k++; throw new Error('reset'); }, key: KEY, sleep: async () => {} }), /Could not reach Reem/);
   assert.equal(k, 1, 'never a second POST after a lost answer');
