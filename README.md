@@ -79,3 +79,14 @@ assets/           pricing_template.html (the generic tool) + build_excel.py + va
 
 Priced deals are held in memory (a server restart clears them) — fine for the single-instance internal
 tool. To make deals durable and shareable by URL, add a datastore (SQLite/Postgres) keyed by deal id.
+
+## Fork and upstream
+
+Raed's deploys build from the fork **KhalidAlMuhammed/pricing-discipline-app** (the merge queue needs push access);
+the original **Abdulrahman1191/pricing-discipline-app** stays the source of truth. To take upstream changes:
+
+```bash
+git remote add upstream https://github.com/Abdulrahman1191/pricing-discipline-app.git  # once
+git fetch upstream && git merge --ff-only upstream/main   # a merge commit if both sides moved
+```
+then submit through the queue as usual. Offer fork changes back to upstream as a pull request.
