@@ -1,7 +1,7 @@
 // ai.js — the AI wrapper. Turns an opportunity description + anchors into a sourced deal config by asking Reem
 // (the Reem organization API, POST /v1/org/messages) with the pricing instructions and a JSON Schema for the answer.
 // Each Raed project has its own Reem organization key, so Reem meters and bills this app's usage on its own line.
-// The key comes from the platform env (REEM_API_KEY, rk_org_...) or an in-app /settings override.
+// The key comes only from this project's environment (REEM_API_KEY, rk_org_...), set by the platform.
 
 import { SYSTEM_PROMPT, DEAL_SCHEMA } from './knowledge.js';
 
@@ -9,41 +9,56 @@ const BASE = (process.env.REEM_API_BASE || 'https://api.reem.chat').replace(/\/+
 // Reem's answers for this task can take a few minutes (it reasons over the whole intake form).
 const TIMEOUT_MS = 10 * 60 * 1000;
 
-let runtimeKey = null; // in-memory override set via /settings; resets on restart
-
-export function setApiKey(k) { runtimeKey = (k && k.trim()) || null; }
-export function resolveKey() { return runtimeKey || process.env.REEM_API_KEY || null; }
+// The key is pinned to this project's environment (be091a #89816): no in-app override, so every call is metered and
+// billed on THIS project's key, never on a key someone pasted into a running instance.
+export function resolveKey() { return process.env.REEM_API_KEY || null; }
 export function hasApiKey() { return Boolean(resolveKey()); }
 export function keySource() {
-  if (runtimeKey) return 'in-app override';
-  if (process.env.REEM_API_KEY) return 'platform environment (REEM_API_KEY)';
-  return 'none — set one in Settings or via the platform';
+  if (process.env.REEM_API_KEY) return 'this project\'s environment (REEM_API_KEY)';
+  return 'none: the platform must set REEM_API_KEY for this app';
 }
+const RATE_LIMIT_WAIT_MS = 5 * 60 * 1000;
 
-/** One request to Reem. Throws with Reem's own message on any refusal or failed run. */
-export async function askReem(body, { fetchImpl = fetch, key = resolveKey() } = {}) {
-  if (!key) throw new Error('No Reem API key available. The platform normally injects REEM_API_KEY; otherwise add one in Settings.');
+/** One request to Reem: one POST per call (a lost answer is never sent again: the run may have happened). The only
+ *  repeat is after a 429 for the rate, which Reem answers before starting any run (Retry-After, up to 5 minutes).
+ *  Throws with Reem's own message on any refusal or failed run. */
+export async function askReem(body, { fetchImpl = fetch, key = resolveKey(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  if (!key) throw new Error('No Reem API key: the platform must set REEM_API_KEY (this project\'s Reem organization key).');
   if (!/^rk_org_/.test(key)) throw new Error('The Reem key must be an organization key (rk_org_...).');
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), TIMEOUT_MS);
-  let res;
-  try {
-    res = await fetchImpl(`${BASE}/v1/org/messages`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-      body: JSON.stringify(body),
-      signal: ac.signal,
-    });
-  } catch (e) {
-    throw new Error(ac.signal.aborted ? 'Reem took too long to answer. Try again.' : 'Could not reach Reem: ' + e.message);
-  } finally {
-    clearTimeout(t);
+  let waited = 0;
+  for (;;) {
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), TIMEOUT_MS);
+    let res;
+    let j = null;
+    try {
+      try {
+        res = await fetchImpl(`${BASE}/v1/org/messages`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+          body: JSON.stringify(body),
+          signal: ac.signal,
+        });
+      } catch (e) {
+        throw new Error(ac.signal.aborted ? 'Reem took too long to answer; it may still have run. Check before trying again.' : 'Could not reach Reem: ' + e.message);
+      }
+      // The timeout stays armed through the body read.
+      try { j = await res.json(); } catch { j = null; }
+    } finally {
+      clearTimeout(t);
+    }
+    const pacing = !(j && j.error && j.error.code) || ['rate_limited', 'lane_busy'].includes(j.error.code);
+    if (res.status === 429 && pacing && waited < RATE_LIMIT_WAIT_MS) {
+      const after = Number(res.headers.get('retry-after'));
+      const wait = Number.isFinite(after) && after > 0 ? Math.min(after * 1000, 60_000) : 5_000;
+      waited += wait;
+      await sleep(wait);
+      continue;
+    }
+    if (!res.ok) throw new Error((j && j.error && j.error.message) || `Reem answered ${res.status}.`);
+    if (!j || j.status !== 'completed') throw new Error((j && j.error && j.error.message) || 'Reem did not finish the request.');
+    return j;
   }
-  let j = null;
-  try { j = await res.json(); } catch { j = null; }
-  if (!res.ok) throw new Error((j && j.error && j.error.message) || `Reem answered ${res.status}.`);
-  if (!j || j.status !== 'completed') throw new Error((j && j.error && j.error.message) || 'Reem did not finish the request.');
-  return j;
 }
 
 function userMessage(input) {
@@ -79,6 +94,8 @@ export async function buildDealConfig(input, opts = {}) {
     instructions: SYSTEM_PROMPT,
     input: userMessage(input),
     temperature: 0,
+    // Schema-only pricing from the intake form: no web tools (be091a #89816).
+    builtin_tools: [],
     response_format: { type: 'json_schema', json_schema: { name: 'deal_config', schema: DEAL_SCHEMA } },
   }, opts);
   if (r.error) throw new Error(r.error.message || 'Reem could not price this opportunity.');

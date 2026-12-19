@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderTool, validateDeal, slugify, escapeHtml } from './engine.js';
-import { buildDealConfig, setApiKey, hasApiKey, keySource } from './ai.js';
+import { buildDealConfig, hasApiKey, keySource } from './ai.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -115,7 +115,7 @@ function formPage(user, { error, missing, values } = {}) {
   const val = (k) => escapeHtml(v[k] ?? '');
   const keyBadge = hasApiKey()
     ? `<span class="kv">Reem key: <b>detected</b> (${escapeHtml(keySource())})</span>`
-    : `<span class="kv" style="color:var(--bad)">⚠ No Reem key — <a href="/settings">add one in Settings</a></span>`;
+    : `<span class="kv" style="color:var(--bad)">⚠ No Reem key: the platform must set REEM_API_KEY</span>`;
   let banner = '';
   if (error) banner += `<div class="note bad">${escapeHtml(error)}</div>`;
   if (missing && missing.length) {
@@ -197,7 +197,7 @@ app.post('/price', async (c) => {
   }
 
   if (!hasApiKey()) {
-    return c.html(formPage(user, { error: 'No Reem API key is configured. The platform normally injects REEM_API_KEY; otherwise add one in Settings.', values: input }));
+    return c.html(formPage(user, { error: 'No Reem API key is configured: the platform must set REEM_API_KEY for this app.', values: input }));
   }
 
   let result;
@@ -296,28 +296,17 @@ app.get('/download/:id/xlsx', (c) => {
   return c.body(buf);
 });
 
-/* ---------------- settings (API key override) ---------------- */
-function settingsPage(user, msg) {
+/* ---------------- settings (read-only: the key is pinned to this project's environment) ---------------- */
+function settingsPage(user) {
   return layout('Settings', `
-  ${msg ? `<div class="note ok">${escapeHtml(msg)}</div>` : ''}
   <div class="card">
     <h2 class="sec">Reem API key</h2>
-    <p class="lead">The platform normally injects <code>REEM_API_KEY</code> (this app's Reem organization key) into its environment, so this is usually pre-configured. Use this only to override with your own key for this running instance.</p>
+    <p class="lead">This app runs on Reem with its own Reem organization key, <code>REEM_API_KEY</code>, set by the platform. Reem meters and bills this app's use on that key, so it cannot be changed from here.</p>
     <p class="kv">Current source: <b>${escapeHtml(keySource())}</b></p>
-    <form method="post" action="/settings">
-      <label>Reem API key <span class="hint">stored in memory for this instance only; resets on restart. The durable place is the platform env / .env.</span></label>
-      <input name="apiKey" type="password" placeholder="rk_org_...">
-      <div class="btnrow"><button class="btn" type="submit">Save for this instance</button>
-      <a class="btn ghost" href="/">← Back</a></div>
-    </form>
+    <div class="btnrow"><a class="btn ghost" href="/">← Back</a></div>
   </div>`, user);
 }
 app.get('/settings', (c) => c.html(settingsPage(c.get('user'))));
-app.post('/settings', async (c) => {
-  const b = await c.req.parseBody();
-  setApiKey(b.apiKey || '');
-  return c.html(settingsPage(c.get('user'), (b.apiKey ? 'Saved. ' : 'Cleared the override. ') + 'Key source is now: ' + keySource()));
-});
 
 serve({ fetch: app.fetch, port: PORT, hostname: '0.0.0.0' }, (info) => {
   console.log(`pricing-discipline-app listening on :${info.port}`);

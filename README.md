@@ -27,15 +27,14 @@ The **deal config is the contract** — see [`docs/deal-config-schema.md`](docs/
 
 This app runs on Reem, with its own Reem organization key under Raed (`REEM_API_KEY`, `rk_org_...`).
 Reem meters and bills each Raed project's key separately, so this app's usage is its own line on Raed's
-statement, at Raed's rate card. The platform injects the key into the app's environment in production. To override with your own key for a running
-instance, use **Settings** (`/settings`); it's held in memory only (resets on restart). The durable
-place is the platform env / `.env`.
+statement, at Raed's rate card. The platform injects the key into the app's environment in production; it cannot be
+overridden from inside the app (`/settings` only shows which key is in use).
 
 ## Run locally
 
 ```bash
 npm install
-cp .env.example .env        # then put a Reem org key (REEM_API_KEY) in .env (or set it in /settings)
+cp .env.example .env        # then put a Reem org key (REEM_API_KEY) in .env 
 PORT=3000 npm run dev
 # open http://localhost:3000/?fake_email=you@raed.vc
 ```
@@ -62,7 +61,7 @@ login, your subdomain, and injects `REEM_API_KEY`. Do not change the `app` servi
 | `GET /tool/:id` | The interactive pricing tool (full HTML) |
 | `GET /download/:id/html` · `/xlsx` | Standalone HTML / Excel workbook |
 | `GET /api/deal/:id` | The deal config JSON |
-| `GET /settings` · `POST /settings` | Reem API key override |
+| `GET /settings` | Which Reem key this app uses (read-only; pinned to the project's environment) |
 | `GET /healthz` | Health check (unauthenticated) |
 
 ## Files

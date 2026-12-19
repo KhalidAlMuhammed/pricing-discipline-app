@@ -24,6 +24,27 @@ test('buildDealConfig sends the schema and instructions to /v1/org/messages and 
   assert.deepEqual(out, { rationale: 'r', assumptions: ['a'], deal: { name: 'X' }, usage: { calls: 1, input_tokens: 10, output_tokens: 5, cost_usd: 0.0001 } });
 });
 
+test('builtin_tools [] (schema-only pricing), the key pinned to the environment, a 429 for the rate waits, a lost answer is one POST', async () => {
+  let seen;
+  await buildDealConfig({ name: 'X' }, { key: KEY, fetchImpl: async (u, init) => { seen = JSON.parse(init.body); return new Response(JSON.stringify({ status: 'completed', error: null, json: { rationale: '', assumptions: [], deal: {} }, usage: {} }), { status: 200 }); } });
+  assert.deepEqual(seen.builtin_tools, []);
+  const ai = await import('../src/ai.js');
+  assert.equal(ai.setApiKey, undefined, 'no in-app override');
+  const prev = process.env.REEM_API_KEY; process.env.REEM_API_KEY = KEY;
+  assert.equal(ai.resolveKey(), KEY);
+  if (prev === undefined) delete process.env.REEM_API_KEY; else process.env.REEM_API_KEY = prev;
+  let n = 0; const slept = [];
+  const busy = async () => { n++; return n < 3 ? new Response(JSON.stringify({ error: { code: 'rate_limited', message: 's' } }), { status: 429, headers: { 'retry-after': '10' } }) : new Response(JSON.stringify({ status: 'completed', json: {} }), { status: 200 }); };
+  await askReem({ input: 'x' }, { fetchImpl: busy, key: KEY, sleep: async (ms) => { slept.push(ms); } });
+  assert.deepEqual(slept, [10000, 10000]);
+  let m = 0;
+  await assert.rejects(askReem({ input: 'x' }, { fetchImpl: async () => { m++; return new Response(JSON.stringify({ error: { code: 'spend_limit_reached', message: 'limit' } }), { status: 429 }); }, key: KEY, sleep: async () => {} }), /limit/);
+  assert.equal(m, 1, 'a spent limit is not waited on');
+  let k = 0;
+  await assert.rejects(askReem({ input: 'x' }, { fetchImpl: async () => { k++; throw new Error('reset'); }, key: KEY, sleep: async () => {} }), /Could not reach Reem/);
+  assert.equal(k, 1, 'never a second POST after a lost answer');
+});
+
 test('a missing or non-org key is refused before any request', async () => {
   let called = false;
   const fetchImpl = async () => { called = true; return new Response('{}'); };
@@ -33,7 +54,7 @@ test('a missing or non-org key is refused before any request', async () => {
 });
 
 test("Reem's refusals and failed runs surface Reem's own message", async () => {
-  await assert.rejects(askReem({ input: 'x' }, { fetchImpl: ok({ error: { message: 'This key reached its monthly limit of 50.00 USD.' } }, 429), key: KEY }), /monthly limit/);
+  await assert.rejects(askReem({ input: 'x' }, { fetchImpl: ok({ error: { code: 'spend_limit_reached', message: 'This key reached its monthly limit of 50.00 USD.' } }, 429), key: KEY }), /monthly limit/);
   await assert.rejects(askReem({ input: 'x' }, { fetchImpl: ok({ status: 'failed', error: { message: 'model failed' } }), key: KEY }), /model failed/);
   await assert.rejects(askReem({ input: 'x' }, { fetchImpl: async () => new Response('not json', { status: 502 }), key: KEY }), /Reem answered 502/);
   await assert.rejects(askReem({ input: 'x' }, { fetchImpl: async () => { throw new Error('ECONNREFUSED'); }, key: KEY }), /Could not reach Reem/);
