@@ -2,9 +2,9 @@
 // Conventions from app-starter (do not change without the admin): listen on $PORT, bind 0.0.0.0,
 // trust X-Auth-Email from the platform proxy, service name `app`, join raed_platform network.
 //
-// Flow: intake form (the five anchors / free-text opportunity) -> Claude classifies the rock and
+// Flow: intake form (the five anchors / free-text opportunity) -> Reem classifies the rock and
 // assembles a SOURCED deal config -> the app renders the interactive 5-block pricing tool.
-// The Anthropic API key comes from the platform env (ANTHROPIC_API_KEY) or the in-app Settings page.
+// The Reem organization key comes from the platform env (REEM_API_KEY) or the in-app Settings page.
 
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderTool, validateDeal, slugify, escapeHtml } from './engine.js';
-import { buildDealConfig, setApiKey, hasApiKey, keySource } from './claude.js';
+import { buildDealConfig, setApiKey, hasApiKey, keySource } from './ai.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -53,13 +53,13 @@ app.get('/debug', (c) => {
   const rows = Object.keys(all).sort()
     .map((k) => `<tr><td style="padding:3px 12px 3px 0;font-weight:600">${escapeHtml(k)}</td><td style="padding:3px 0">${redact(k) ? '«redacted»' : escapeHtml(String(all[k]))}</td></tr>`)
     .join('');
-  const key = process.env.ANTHROPIC_API_KEY || '';
+  const key = process.env.REEM_API_KEY || '';
   return c.html(`<!doctype html><meta charset="utf-8"><title>debug</title>
 <div style="font:14px/1.6 -apple-system,system-ui,sans-serif;max-width:780px;margin:6vh auto;padding:0 24px;color:#0f1419">
 <h2>✓ pricing-discipline-app is alive</h2>
 <ul>
 <li>node ${escapeHtml(process.version)} · NODE_ENV=<b>${escapeHtml(process.env.NODE_ENV || '(unset)')}</b> · PORT=${escapeHtml(String(process.env.PORT || ''))}</li>
-<li>ANTHROPIC_API_KEY: <b>${key ? 'present (' + key.length + ' chars)' : 'MISSING'}</b></li>
+<li>REEM_API_KEY: <b>${key ? 'present (' + key.length + ' chars)' : 'MISSING'}</b></li>
 <li>X-Auth-Email seen: <b>${escapeHtml(c.req.header('X-Auth-Email') || '(absent)')}</b></li>
 </ul>
 <h3>All request headers (cookie/authorization/key values redacted)</h3>
@@ -114,8 +114,8 @@ function formPage(user, { error, missing, values } = {}) {
   const v = values || {};
   const val = (k) => escapeHtml(v[k] ?? '');
   const keyBadge = hasApiKey()
-    ? `<span class="kv">Claude key: <b>detected</b> (${escapeHtml(keySource())})</span>`
-    : `<span class="kv" style="color:var(--bad)">⚠ No Claude key — <a href="/settings">add one in Settings</a></span>`;
+    ? `<span class="kv">Reem key: <b>detected</b> (${escapeHtml(keySource())})</span>`
+    : `<span class="kv" style="color:var(--bad)">⚠ No Reem key — <a href="/settings">add one in Settings</a></span>`;
   let banner = '';
   if (error) banner += `<div class="note bad">${escapeHtml(error)}</div>`;
   if (missing && missing.length) {
@@ -127,8 +127,8 @@ function formPage(user, { error, missing, values } = {}) {
   ${banner}
   <div class="card">
     <h2 class="sec">Assess an opportunity</h2>
-    <p class="lead">Describe the deal (or fill the five anchors). Claude classifies the revenue model, pulls the <b>sourced</b> public-comp medians for the right sector, and builds the interactive 5-block pricing tool. ${keyBadge}</p>
-    <form method="post" action="/price" onsubmit="document.getElementById('go').disabled=true;document.getElementById('go').textContent='Pricing… (Claude is classifying & sourcing — ~20–40s)';">
+    <p class="lead">Describe the deal (or fill the five anchors). Reem classifies the revenue model, pulls the <b>sourced</b> public-comp medians for the right sector, and builds the interactive 5-block pricing tool. ${keyBadge}</p>
+    <form method="post" action="/price" onsubmit="document.getElementById('go').disabled=true;document.getElementById('go').textContent='Pricing… (Reem is classifying & sourcing — this can take a minute)';">
       <label>Describe the opportunity <span class="hint">free text — the more context, the better. You can rely on this instead of the fields below.</span></label>
       <textarea name="freeText" placeholder="e.g. Oumla — KSA digital-asset infrastructure (custody, tokenization, settlement). Earns a take-rate on settlement volume plus recurring SaaS. ~\$3M ARR, growing ~80% YoY, raising at \$50M post. New deal. We'd write a \$5M check for ~10%.">${val('freeText')}</textarea>
 
@@ -166,7 +166,7 @@ function formPage(user, { error, missing, values } = {}) {
       <div class="btnrow"><button id="go" class="btn" type="submit">Build the pricing tool →</button></div>
     </form>
   </div>
-  <p class="kv">The deal config Claude produces is the contract — it drives both this interactive tool and the Excel workbook, so the two always agree. Sourced multiples only; anything assumed is flagged.</p>
+  <p class="kv">The deal config Reem produces is the contract — it drives both this interactive tool and the Excel workbook, so the two always agree. Sourced multiples only; anything assumed is flagged.</p>
   `, user);
 }
 
@@ -197,14 +197,14 @@ app.post('/price', async (c) => {
   }
 
   if (!hasApiKey()) {
-    return c.html(formPage(user, { error: 'No Anthropic API key is configured. The platform normally injects ANTHROPIC_API_KEY; otherwise add one in Settings.', values: input }));
+    return c.html(formPage(user, { error: 'No Reem API key is configured. The platform normally injects REEM_API_KEY; otherwise add one in Settings.', values: input }));
   }
 
   let result;
   try {
     result = await buildDealConfig(input);
   } catch (e) {
-    return c.html(formPage(user, { error: 'Claude could not build the config: ' + e.message, values: input }));
+    return c.html(formPage(user, { error: 'Reem could not build the config: ' + e.message, values: input }));
   }
 
   const { errors, warnings } = validateDeal(result.deal);
@@ -235,7 +235,7 @@ app.get('/deal/:id', (c) => {
     <div class="note ok"><b>${escapeHtml(d.name)}</b> — ${escapeHtml(d.assetClass || '')} · ${d.mode === 'mtr' ? 'Mark-to-reality' : 'Entry pricing'}</div>
     ${warnHtml}
     <div class="card">
-      <h2 class="sec">How Claude priced it</h2>
+      <h2 class="sec">How Reem priced it</h2>
       <p style="margin:0 0 14px">${escapeHtml(rec.rationale)}</p>
       <h2 class="sec">Sector multiples applied <span class="hint" style="text-transform:none;font-weight:400">— ${escapeHtml(d.tierSource || '')}</span></h2>
       <p class="kv" style="margin:0">${(d.tiers || []).map((t) => `<b>${escapeHtml(t.name)}</b> (${t.min > 0 ? '≥' + Math.round(t.min * 100) + '%' : '<10%'}): ${t.mult == null ? 'EV/EBITDA' : t.mult + 'x'}`).join(' &nbsp;·&nbsp; ')}</p>
@@ -301,12 +301,12 @@ function settingsPage(user, msg) {
   return layout('Settings', `
   ${msg ? `<div class="note ok">${escapeHtml(msg)}</div>` : ''}
   <div class="card">
-    <h2 class="sec">Claude API key</h2>
-    <p class="lead">The platform normally injects <code>ANTHROPIC_API_KEY</code> into this app's environment, so this is usually pre-configured. Use this only to override with your own key for this running instance.</p>
+    <h2 class="sec">Reem API key</h2>
+    <p class="lead">The platform normally injects <code>REEM_API_KEY</code> (this app's Reem organization key) into its environment, so this is usually pre-configured. Use this only to override with your own key for this running instance.</p>
     <p class="kv">Current source: <b>${escapeHtml(keySource())}</b></p>
     <form method="post" action="/settings">
-      <label>Anthropic API key <span class="hint">stored in memory for this instance only; resets on restart. The durable place is the platform env / .env.</span></label>
-      <input name="apiKey" type="password" placeholder="sk-ant-...">
+      <label>Reem API key <span class="hint">stored in memory for this instance only; resets on restart. The durable place is the platform env / .env.</span></label>
+      <input name="apiKey" type="password" placeholder="rk_org_...">
       <div class="btnrow"><button class="btn" type="submit">Save for this instance</button>
       <a class="btn ghost" href="/">← Back</a></div>
     </form>

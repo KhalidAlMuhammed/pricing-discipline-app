@@ -4,7 +4,7 @@
 #   - must join the external `raed_platform` network
 #   - must NOT publish host ports (the proxy reaches you over the network)
 #
-# The platform injects shared API keys (incl. ANTHROPIC_API_KEY) into the app's env at deploy time.
+# The platform injects shared API keys (incl. this app's REEM_API_KEY) into the app's env at deploy time.
 
 services:
   app:
